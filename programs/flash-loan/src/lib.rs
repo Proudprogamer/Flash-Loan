@@ -15,6 +15,7 @@ declare_id!("ABobpDQGF6Jdr1Wr8DmKAxoQtbpDhdnB9pykC6p7dFQq");
 #[program]
 pub mod blueshift_anchor_flash_loan {
   use anchor_lang::prelude::sysvar::instructions::load_current_index_checked;
+use anchor_spl::token_2022::spl_token_2022::extension::cpi_guard::CpiGuard;
 
 use super::*;
  
@@ -80,7 +81,32 @@ use super::*;
   }
  
   pub fn repay(ctx: Context<Loan>) -> Result<()> {
-    // repay logic...
+    
+    let mut amount_borrowed:u64;
+
+    let ixns = ctx.accounts.instructions.to_account_info();
+
+    if let Ok(borrow_in) = load_instruction_at_checked(0, &ixns){
+        amount_borrowed = u64::from_le_bytes(borrow_in.data[8..16].try_into().unwrap());
+    }
+    else {
+        return Err(ProtocolError::MissingBorrowIx.into());
+    }
+    //here we are calculating the fees (aka interest)
+    let fee = (amount_borrowed as u128).checked_mul(500).unwrap().checked_div(10_000).ok_or(ProtocolError::Overflow)? as u64;
+    amount_borrowed = amount_borrowed.checked_add(fee).ok_or(ProtocolError::Overflow)?;
+
+    transfer(
+        CpiContext::new(
+            ctx.accounts.token_program.to_account_info(),
+            Transfer { 
+                from: ctx.accounts.borrower_ata.to_account_info(),
+                to: ctx.accounts.protocol_ata.to_account_info(),
+                authority: ctx.accounts.borrower.to_account_info()
+            }
+        ),
+        amount_borrowed
+    )?;
  
     Ok(())
   }
