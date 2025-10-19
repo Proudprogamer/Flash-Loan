@@ -1,6 +1,6 @@
 use anchor_lang::prelude::*;
 use anchor_spl::{
-  associated_token::AssociatedToken, token::{transfer, Mint, Token, TokenAccount, Transfer}, token_2022::SetAuthorityBumps, token_interface::TokenInterface
+  associated_token::AssociatedToken, token::{transfer, Mint, Token, TokenAccount, Transfer}
 }; 
 use anchor_lang::{
   Discriminator,
@@ -14,11 +14,68 @@ declare_id!("ABobpDQGF6Jdr1Wr8DmKAxoQtbpDhdnB9pykC6p7dFQq");
  
 #[program]
 pub mod blueshift_anchor_flash_loan {
-  use super::*;
+  use anchor_lang::prelude::sysvar::instructions::load_current_index_checked;
+
+use super::*;
  
   pub fn borrow(ctx: Context<Loan>, borrow_amount: u64) -> Result<()> {
-    // borrow logic...
     
+    require!(borrow_amount > 0, ProtocolError::InvalidAmount);
+
+    let seeds = &[
+        b"protocol".as_ref(),
+        &[ctx.bumps.protocol]
+    ];
+    let signer_seeds = &[&seeds[..]];
+    
+    transfer(
+        CpiContext::new_with_signer(
+        ctx.accounts.token_program.to_account_info(),
+         Transfer {
+            from : ctx.accounts.protocol_ata.to_account_info(),
+            to : ctx.accounts.borrower_ata.to_account_info(),
+            authority : ctx.accounts.protocol.to_account_info(),
+         },
+         signer_seeds,  
+        ),
+        borrow_amount
+    )?;
+
+    //now we perform the instruction introspection
+
+    let ixns = ctx.accounts.instructions.to_account_info();
+
+    let indx = load_current_index_checked(&ctx.accounts.instructions)?;
+
+    //the borrow ins has to be the first ins
+    require_eq!(indx, 0, ProtocolError::InvalidIx);
+
+    //after we checked the borrow ins, now we need to check if the instructions contain a repay ins
+    // so we get the len of all the ins, and access the last ins, in this case, repay
+    
+    let instruction_sysvar = ixns.try_borrow_data()?;
+    let len = u16::from_le_bytes(instruction_sysvar[0..2].try_into().unwrap());
+
+    if let Ok(repay_in) = load_instruction_at_checked(len as usize -1, &ixns) {
+
+        //now we check if the instruction's program id is same as our current prog id or not
+        require_keys_eq!(repay_in.program_id, ID, ProtocolError::InvalidProgram);
+
+        //now we check if the discriminator of both the ins is same or not
+        require!(repay_in.data[0..8].eq(instruction::Repay::DISCRIMINATOR), ProtocolError::InvalidIx);
+
+        //now we check the key of the borrower ata
+        require_keys_eq!(repay_in.accounts.get(3).ok_or(ProtocolError::InvalidBorrowerAta)?.pubkey, ctx.accounts.borrower_ata.key(), ProtocolError::InvalidBorrowerAta);
+
+        //now we check the key of the protocol ata
+        require_keys_eq!(repay_in.accounts.get(4).ok_or(ProtocolError::InvalidProtocolAta)?.pubkey, ctx.accounts.protocol_ata.key(), ProtocolError::InvalidProtocolAta);
+
+    }
+    else
+    {
+        return Err(ProtocolError::MissingRepayIx.into());
+    }
+
     Ok(())
   }
  
@@ -64,7 +121,6 @@ pub struct Loan<'info> {
   pub system_program : Program<'info, System>,
   pub associated_token_program : Program<'info, AssociatedToken>
 }
-//borrower, mint, mint_ata, protocol(pda), token, sys, asstp, borrower_ata, instructions
  
 #[error_code]
 pub enum ProtocolError {
