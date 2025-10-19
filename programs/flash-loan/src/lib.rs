@@ -15,7 +15,6 @@ declare_id!("ABobpDQGF6Jdr1Wr8DmKAxoQtbpDhdnB9pykC6p7dFQq");
 #[program]
 pub mod blueshift_anchor_flash_loan {
   use anchor_lang::prelude::sysvar::instructions::load_current_index_checked;
-use anchor_spl::token_2022::spl_token_2022::extension::cpi_guard::CpiGuard;
 
 use super::*;
  
@@ -141,11 +140,12 @@ pub struct Loan<'info> {
   protocol_ata : Account<'info, TokenAccount>,
 
   #[account(address = INSTRUCTIONS_SYSVAR_ID)]
+  /// CHECK: InstructionsSysvar account
   instructions : UncheckedAccount<'info>,
 
   pub token_program : Program<'info, Token>,
-  pub system_program : Program<'info, System>,
-  pub associated_token_program : Program<'info, AssociatedToken>
+  pub associated_token_program : Program<'info, AssociatedToken>,
+  pub system_program : Program<'info, System>
 }
  
 #[error_code]
